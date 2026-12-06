@@ -8,9 +8,10 @@ declare(strict_types=1);
 final class NoteController
 {
     /**
-     * Принимает репозиторий заметок.
+     * Принимает репозитории заметок и категорий.
      *
      * @param NoteRepository $notes Слой доступа к таблице notes.
+     * @param CategoryRepository $categories Проверка существования категории.
      */
     public function __construct(private NoteRepository $notes, private CategoryRepository $categories)
     {
@@ -47,10 +48,11 @@ final class NoteController
         $errors = [];
         $categoryId = $input['category_id'] ?? null;
 
-        if ($categoryId !== null) {
-            if (!is_int($categoryId) || $categoryId < 1 || $this->categories->find($categoryId) === null) {
-                $errors['category_id'] = 'Choose an existing category ID';
-            }
+        if (
+            $categoryId !== null
+            && (!is_int($categoryId) || $categoryId < 1 || $this->categories->find($categoryId) === null)
+        ) {
+            $errors['category_id'] = 'Choose an existing category ID';
         }
 
         if (!is_string($title) || trim($title) === '') {
