@@ -17,7 +17,9 @@ function requestApi(string $url, string $path, string $method = 'GET', ?string $
         ],
     ]);
     $raw = @file_get_contents($url . $path, false, $context);
-    $headers = $http_response_header ?? [];
+    $headers = function_exists('http_get_last_response_headers')
+        ? (http_get_last_response_headers() ?? [])
+        : ($http_response_header ?? []);
 
     if ($raw === false || !preg_match('#^HTTP/\S+ (\d{3})#', $headers[0] ?? '', $match)) {
         throw new RuntimeException("Request failed: $method $path");
@@ -193,6 +195,65 @@ try {
     $check(in_array('Allow: GET, POST', $response['headers'], true), 'A 405 response must list allowed methods');
     $response = requestApi($url, '/api/unknown');
     $check($response['status'] === 404, 'An unknown route must return 404');
+
+    $createCategory = static function (string $name) use ($url, $check): array {
+        $response = requestApi($url, '/api/categories', 'POST', json_encode(['name' => $name]));
+        $check($response['status'] === 201, 'Creating a category must return 201');
+
+        return $response['body']['data'];
+    };
+    $study = $createCategory('Учёба');
+    $home = $createCategory('Дом');
+    $empty = $createCategory('Пустая');
+    $response = requestApi($url, '/api/categories');
+    $check($response['status'] === 200 && count($response['body']['data']) === 3, 'List must contain three categories');
+    foreach ([$study, $home] as $category) {
+        $response = requestApi($url, '/api/notes', 'POST', json_encode([
+            'title' => 'Практика', 'text' => 'Изучить PDO', 'category_id' => $category['id'],
+        ]));
+        $check($response['status'] === 201, 'Creating a categorized note must return 201');
+        $note = $response['body']['data'];
+        $response = requestApi($url, '/api/notes/' . $note['id']);
+        $check($response['status'] === 200 && $response['body']['data'] === $note, 'Read must preserve category_id');
+        $response = requestApi($url, '/api/notes?category_id=' . $category['id']);
+        $check($response['status'] === 200 && $response['body']['data'] === [$note], 'Filter must return only matching notes');
+    }
+    $response = requestApi($url, '/api/notes?category_id=' . $empty['id']);
+    $check($response['status'] === 200 && $response['body']['data'] === [], 'Empty category must return an empty list');
+    $response = requestApi($url, '/api/notes/' . $first['id']);
+    $check(array_key_exists('category_id', $response['body']['data']) && $response['body']['data']['category_id'] === null, 'Omitted category must be null');
+    $response = requestApi($url, '/api/notes', 'POST', '{"title":"Без категории","text":"Текст","category_id":null}');
+    $check($response['status'] === 201 && $response['body']['data']['category_id'] === null, 'Explicit null category must be accepted');
+    foreach ([0, -1, 999999, '1', true, 1.5, [], new stdClass()] as $value) {
+        $response = requestApi($url, '/api/notes', 'POST', json_encode([
+            'title' => 'Ошибка', 'text' => 'Текст', 'category_id' => $value,
+        ]));
+        $check($response['status'] === 422 && isset($response['body']['errors']['category_id']), 'Invalid category must return 422');
+    }
+    foreach (['', '0', '-1', '999999', 'abc', 'null', '1.5', '1e0', '9223372036854775808', '1&category_id[]=2'] as $value) {
+        $response = requestApi($url, '/api/notes?category_id=' . $value);
+        $check($response['status'] === 422 && isset($response['body']['errors']['category_id']), 'Invalid filter must return 422');
+    }
+    foreach (['{}', '{"name":""}', '{"name":"   "}', '{"name":5}', '{"name":null}', '{"name":[]}'] as $body) {
+        $response = requestApi($url, '/api/categories', 'POST', $body);
+        $check($response['status'] === 422 && isset($response['body']['errors']['name']), 'Invalid category name must return 422');
+    }
+    $response = requestApi($url, '/api/notes');
+    $before = $response['body']['data'];
+    $check(count($before) === 5, 'Invalid requests must not create additional notes');
+    $response = requestApi($url, '/api/categories/' . $study['id'], 'DELETE');
+    $check($response['status'] === 409 && isset($response['body']['error']), 'Occupied category must return 409');
+    $check(str_contains($response['headers'][0], '409 Conflict'), 'Conflict must have the correct HTTP reason');
+    $response = requestApi($url, '/api/notes');
+    $check($response['body']['data'] === $before, 'Failed deletion must preserve notes');
+    $response = requestApi($url, '/api/categories');
+    $check(in_array($study, $response['body']['data'], true), 'Failed deletion must preserve category');
+    $response = requestApi($url, '/api/categories/' . $empty['id'], 'DELETE');
+    $check($response['status'] === 200 && $response['body']['data']['deleted'] === true, 'Empty category deletion must return 200');
+    $response = requestApi($url, '/api/categories/' . $empty['id'], 'DELETE');
+    $check($response['status'] === 404 && isset($response['body']['error']), 'Repeated deletion must return 404');
+    $response = requestApi($url, '/api/categories', 'PUT');
+    $check($response['status'] === 405, 'Unsupported category method must return 405');
 
     proc_terminate($server);
     proc_close($server);
