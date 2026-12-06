@@ -17,7 +17,7 @@ final class NoteRepository
     }
 
     /**
-     * Возвращает список всех заметок.
+     * Возвращает все заметки или заметки выбранной категории.
      *
      * @return array<int, array<string, mixed>> Список заметок из таблицы notes.
      */
@@ -40,6 +40,7 @@ final class NoteRepository
      *
      * @param string $title Заголовок заметки, уже проверенный контроллером.
      * @param string $text Текст заметки, уже проверенный контроллером.
+     * @param int|null $categoryId ID категории или null.
      *
      * @return array<string, mixed> Созданная заметка.
      */
@@ -83,6 +84,7 @@ final class NoteRepository
 
         return $note === false ? null : $note;
     }
+
     public function hasCategory(int $categoryId): bool
     {
         $statement = $this->pdo->prepare('SELECT 1 FROM notes WHERE category_id = :category_id LIMIT 1');
